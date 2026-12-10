@@ -39,7 +39,7 @@ This repository is one of eight editions of the **same application**: the same p
 - **The `cipi-blog` theme** — [`web/app/themes/cipi-blog`](web/app/themes/cipi-blog): a classic PHP theme whose markup uses the class names of the [shadcn/ui](https://ui.shadcn.com) components the React editions use, compiled by Tailwind CSS v4 into one stylesheet. No page builder, no JavaScript framework.
 - **The Cipi Cache plugin, preinstalled** — [`cipi-sh/cache-wp`](https://github.com/cipi-sh/cache-wp) is required in `composer.json` and activated by the setup command: when you change a post, it purges just the pages that show it from Nginx's page cache. [Turn the cache on](#7-turn-on-the-cache) and it does the rest.
 - **A setup command** — the must-use plugin [`web/app/mu-plugins/cipi-blog.php`](web/app/mu-plugins/cipi-blog.php) adds `wp cipi-blog seed`: theme, permalinks, the plugin, the demo account and posts. It also tells the footer which stack is serving.
-- **Stack** — WordPress 7.2 on Bedrock, PHP 8.3+, MariaDB. WordPress, the plugins and Bedrock's packages are Composer dependencies, pinned in `composer.lock`.
+- **Stack** — WordPress 7.2 on Bedrock, PHP 8.6, MariaDB. WordPress, the plugins and Bedrock's packages are Composer dependencies, pinned in `composer.lock`.
 - **Server settings in Git** — [`cipi.yml`](cipi.yml).
 - **CI/CD** — [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml): on every push and pull request it installs WordPress against MariaDB, seeds it, serves it and checks the pages and the login; it deploys `main` to your Cipi server.
 
@@ -64,7 +64,7 @@ WordPress accepts the email or the username on its login page.
 
 | Tool | Version |
 | --- | --- |
-| PHP | 8.3 or newer, with `mysqli`, `mbstring`, `intl` |
+| PHP | 8.6 or newer, with `mysqli`, `mbstring`, `intl` |
 | Composer | 2 |
 | Node.js | 22 or newer (for the stylesheet only) |
 | MariaDB | 10.11+ (or MySQL 8) |
@@ -132,7 +132,7 @@ Point `blog.example.com` (your domain) at the server, then:
 ```bash
 sudo cipi app create --wordpress --user=blog --domain=blog.example.com \
     --repository=https://github.com/cipi-sh/wordpress.git --docroot=web \
-    --php=8.5 --node-build='npm ci && npm run build'
+    --php=8.6 --node-build='npm ci && npm run build'
 ```
 
 | Flag | Why |
@@ -142,7 +142,7 @@ sudo cipi app create --wordpress --user=blog --domain=blog.example.com \
 | `--domain` | The domain Nginx answers on; it becomes `WP_HOME` |
 | `--repository` | This repository. A public repository given by its `https://` address needs no deploy key. For your fork, use its SSH address (`git@github.com:you/wordpress.git`) and add the deploy key Cipi prints (`sudo cipi deploy blog --key`) as a read-only key |
 | `--docroot=web` | A Bedrock project: Nginx serves `web/`, WordPress is in `web/wp` |
-| `--php=8.5` | The PHP version of the app: anything from 8.3 on. Left out, the server's default |
+| `--php=8.6` | The PHP the app runs on, the version `composer.json` asks for (8.6 or newer). Servers installed with Cipi 5.9.1 or later have it as their default; on an older one, `sudo cipi php install 8.6` first |
 | `--node-build` | Builds the theme's stylesheet in every release |
 
 WordPress runs on MariaDB (or MySQL) only, and that is the database Cipi makes. It also writes `~/shared/.env`, which Bedrock reads: the database, the eight salts, `WP_HOME` and `WP_SITEURL` on `https://`, `DISALLOW_FILE_MODS=true` (the code comes from Git) and `DISABLE_WP_CRON=true` (cron runs from the app's crontab, every minute). Nothing to edit before the first deploy.
@@ -254,7 +254,7 @@ In the dashboard, the toolbar has *Purge this page* and the list of posts *Purge
 
 ### 8. Server settings from `cipi.yml`
 
-[`cipi.yml`](cipi.yml) keeps this app's server settings in Git: PHP settings of the app, how many releases to keep, a database snapshot before each deploy and the stylesheet build.
+[`cipi.yml`](cipi.yml) keeps this app's server settings in Git: the PHP version (8.6) and settings of the app, how many releases to keep, a database snapshot before each deploy and the stylesheet build.
 
 ```bash
 sudo cipi yml validate blog
