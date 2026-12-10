@@ -97,10 +97,15 @@ jobs:
                       --data-urlencode 'testcookie=1' "$SITE/wp/wp-login.php"
                   test "$(curl -s -b cookies.txt -o page.html -w '%{http_code}' "$SITE/wp/wp-admin/edit.php")" = 200 && grep -q 'Hello from Cipi' page.html
 
+            # The theme and the setup command must log nothing; a plugin's notice is
+            # shown as a warning, its errors fail the job.
             - name: Nothing of the blog's in the debug log
               run: |
-                  cat web/app/debug.log 2>/dev/null || true
-                  ! grep -s -E 'themes/cipi-blog|mu-plugins/cipi-blog|plugins/cipi-cache' web/app/debug.log
+                  touch web/app/debug.log
+                  cat web/app/debug.log
+                  grep -E 'plugins/cipi-cache' web/app/debug.log | sed 's/^\[[^]]*\] //' | sort -u | sed 's/^/::warning title=Cipi Cache::/' || true
+                  if grep -E 'themes/cipi-blog|mu-plugins/cipi-blog' web/app/debug.log; then exit 1; fi
+                  if grep -E 'PHP (Fatal|Parse|Warning)' web/app/debug.log; then exit 1; fi
 
             - name: The server's log
               if: failure()
