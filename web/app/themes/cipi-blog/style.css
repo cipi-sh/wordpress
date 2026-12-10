@@ -1,0 +1,12 @@
+/*
+Theme Name: Cipi Blog
+Theme URI: https://github.com/cipi-sh/wordpress
+Author: Cipi
+Author URI: https://cipi.sh
+Description: The theme of the Cipi Blog demo: the same minimal look, built on the shadcn/ui tokens, as the seven other editions of the blog. The stylesheet is built with Tailwind CSS into build/app.css (npm run build).
+Version: 1.0.0
+Requires at least: 6.6
+Requires PHP: 8.3
+License: MIT
+Text Domain: cipi-blog
+*/

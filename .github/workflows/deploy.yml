@@ -1,0 +1,142 @@
+name: Test and deploy
+
+on:
+    push:
+        branches: [main]
+    pull_request:
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: ${{ github.workflow }}-${{ github.ref }}
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+    wordpress:
+        name: WordPress
+        runs-on: ubuntu-latest
+        services:
+            mariadb:
+                image: mariadb:11.8
+                env:
+                    MARIADB_ROOT_PASSWORD: password
+                    MARIADB_DATABASE: wordpress
+                ports:
+                    - 3306:3306
+                options: >-
+                    --health-cmd "healthcheck.sh --connect --innodb_initialized"
+                    --health-interval 5s
+                    --health-timeout 5s
+                    --health-retries 20
+        env:
+            SITE: http://127.0.0.1:8000
+        steps:
+            - uses: actions/checkout@v7
+
+            - uses: shivammathur/setup-php@v2
+              with:
+                  php-version: '8.5'
+                  extensions: mbstring, mysqli, intl
+                  tools: wp-cli
+                  coverage: none
+
+            - name: Install WordPress, the plugins and the tools with Composer
+              run: composer install --no-interaction --prefer-dist --no-progress
+
+            - name: Code style
+              run: composer lint
+
+            - uses: actions/setup-node@v7
+              with:
+                  node-version: 24
+                  cache: npm
+
+            - name: Build the theme's stylesheet, as Cipi does
+              run: npm ci && npm run build
+
+            - name: Configure the site, as Cipi's .env does
+              run: |
+                  {
+                      echo "DB_NAME=wordpress"
+                      echo "DB_USER=root"
+                      echo "DB_PASSWORD=password"
+                      echo "DB_HOST=127.0.0.1"
+                      echo "WP_ENV=development"
+                      echo "WP_HOME=$SITE"
+                      echo 'WP_SITEURL=${WP_HOME}/wp'
+                      for key in AUTH_KEY SECURE_AUTH_KEY LOGGED_IN_KEY NONCE_KEY AUTH_SALT SECURE_AUTH_SALT LOGGED_IN_SALT NONCE_SALT; do
+                          echo "$key=$(openssl rand -hex 32)"
+                      done
+                  } > .env
+
+            - name: Install the site and seed the demo
+              run: |
+                  wp core install --url="$SITE" --title="Cipi Blog" --admin_user=demo --admin_email=demo@cipi.sh --admin_password='Demo[123]@_CiPi!!!' --skip-email
+                  wp cipi-blog seed
+                  wp cipi-blog seed
+                  wp theme is-active cipi-blog
+                  wp plugin is-active cipi-cache
+                  test "$(wp post list --post_type=post --post_status=publish --format=count)" = 11
+                  test "$(wp post list --post_type=post --post_status=draft --format=count)" = 1
+
+            - name: Serve the site and check its pages
+              run: |
+                  php -S 127.0.0.1:8000 -t web > server.log 2>&1 &
+                  sleep 2
+                  status() { curl -s -o page.html -w '%{http_code}' "$SITE$1"; }
+                  test "$(status /)" = 200 && grep -q 'Notes on shipping apps to your own server' page.html && grep -q 'Served by' page.html
+                  test "$(status /page/2/)" = 200
+                  test "$(status /posts/hello-from-cipi/)" = 200 && grep -q 'Hello from Cipi' page.html
+                  test "$(status /posts/draft-notes-for-the-next-release/)" = 404
+                  test "$(status /app/themes/cipi-blog/build/app.css)" = 200
+                  test "$(status /wp/wp-login.php)" = 200
+                  curl -s -c cookies.txt -b 'wordpress_test_cookie=WP+Cookie+check' -o /dev/null \
+                      --data-urlencode 'log=demo@cipi.sh' --data-urlencode 'pwd=Demo[123]@_CiPi!!!' \
+                      --data-urlencode 'testcookie=1' "$SITE/wp/wp-login.php"
+                  test "$(curl -s -b cookies.txt -o page.html -w '%{http_code}' "$SITE/wp/wp-admin/edit.php")" = 200 && grep -q 'Hello from Cipi' page.html
+
+            - name: Nothing of the blog's in the debug log
+              run: |
+                  cat web/app/debug.log 2>/dev/null || true
+                  ! grep -s -E 'themes/cipi-blog|mu-plugins/cipi-blog|plugins/cipi-cache' web/app/debug.log
+
+            - name: The server's log
+              if: failure()
+              run: cat server.log || true
+
+    deploy:
+        name: Deploy with Cipi
+        needs: [wordpress]
+        # Runs on pushes to main (and by hand) once the variable CIPI_APP exists: see the README, "Deploy from GitHub Actions"...
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.CIPI_APP != ''
+        runs-on: ubuntu-latest
+        environment: production
+        concurrency:
+            group: cipi-deploy-production
+            cancel-in-progress: false
+        env:
+            CIPI_APP: ${{ vars.CIPI_APP }}
+            HEALTH_URL: ${{ vars.HEALTH_URL }}
+            CIPI_DEPLOY_VIA: ${{ vars.CIPI_DEPLOY_VIA || 'api' }}
+            CIPI_DEPLOY_TIMEOUT: ${{ vars.CIPI_DEPLOY_TIMEOUT || '15' }}
+            CIPI_API_URL: ${{ secrets.CIPI_API_URL }}
+            CIPI_API_TOKEN: ${{ secrets.CIPI_API_TOKEN }}
+            SERVER_HOST: ${{ secrets.SERVER_HOST }}
+        steps:
+            - uses: actions/checkout@v7
+
+            - name: Set up SSH
+              if: env.CIPI_DEPLOY_VIA == 'ssh'
+              env:
+                  SERVER_SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
+                  SERVER_KNOWN_HOSTS: ${{ secrets.SERVER_KNOWN_HOSTS }}
+              run: |
+                  mkdir -p ~/.ssh && chmod 700 ~/.ssh
+                  printf '%s\n' "$SERVER_SSH_KEY" > ~/.ssh/id_ed25519
+                  chmod 600 ~/.ssh/id_ed25519
+                  printf '%s\n' "$SERVER_KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+            - name: Deploy, check, roll back if unhealthy
+              run: bash .github/cipi-deploy.sh
